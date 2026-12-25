@@ -26,9 +26,15 @@ export function composioUserId(convexUserId: string): string {
   return `jarvis_${convexUserId}`;
 }
 
-// 로그인 후 돌아올 주소 (.env.local 의 APP_URL 로 바꿀 수 있음)
+// 로그인 후 돌아올 주소 (.env.local 의 APP_URL 또는 Vercel 프로덕션 도메인을 자동 인식)
 function appUrl(): string {
-  return (process.env.APP_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+  const explicit = process.env.APP_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd) return `https://${vercelProd.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
+  const vercelUrl = process.env.VERCEL_URL?.trim();
+  if (vercelUrl) return `https://${vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
+  return "http://localhost:3000";
 }
 
 // 에러가 "권한 부족(403)"인지 확인해서 알아보기 쉬운 에러로 바꿉니다.
