@@ -1,4 +1,4 @@
-// 6-B단계: 연결된 모든 앱(Slack, GitHub, Drive, Sheets, Docs, Linear, Todoist, Outlook 등)을 다루는 "만능" 범용 도구
+// 6-B단계 확장: 연결된 1,000+ 모든 외부 앱(Slack, GitHub, Discord, Figma, Trello, Jira, Drive, Sheets 등)을 다루는 "만능" 범용 도구
 //  1) find_app_tools: 특정 앱에서 사용할 수 있는 도구(slug)와 필요한 인자(parameters)를 검색합니다.
 //  2) run_app_tool:
 //     - 읽기 전용 도구(GET/LIST/FETCH/SEARCH 등)는 즉시 실행합니다.
@@ -6,13 +6,14 @@
 import { z } from "zod";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { getAppInfo, isSupportedApp } from "../../integrations/catalog";
+import { isValidAppSlug } from "../../integrations/catalog";
 import { isExplicitConfirmation } from "../confirmation";
 import {
   ComposioNotConfiguredError,
   ComposioPermissionError,
   findActiveAccount,
   isReadOnlyToolSlug,
+  resolveComposioToolkit,
   searchComposioTools,
   toolBelongsToApp,
 } from "../composio";
@@ -24,17 +25,17 @@ import { notionActions } from "./notion";
 import { ToolInputError, type ToolHandler } from "./types";
 
 const findArgsSchema = z.object({
-  app: z.string().trim().toLowerCase().refine(isSupportedApp, "지원하지 않는 앱입니다."),
+  app: z.string().trim().min(1).max(80),
   query: z.string().trim().max(120).nullish(),
 });
 
 const runArgsSchema = z.object({
-  app: z.string().trim().toLowerCase().refine(isSupportedApp, "지원하지 않는 앱입니다."),
+  app: z.string().trim().min(1).max(80),
   tool_slug: z
     .string()
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z0-9_]{3,120}$/, "올바른 도구 이름(tool_slug) 형식이 아닙니다.")
+    .regex(/^[A-Z0-9_]{3,140}$/, "올바른 도구 이름(tool_slug) 형식이 아닙니다.")
     .nullish(),
   arguments: z.record(z.string(), z.unknown()).nullish(),
   confirm_id: z
@@ -45,12 +46,11 @@ const runArgsSchema = z.object({
 });
 
 const pendingPayloadSchema = z.object({
-  app: z.string().refine(isSupportedApp),
-  tool_slug: z.string().regex(/^[A-Z0-9_]{3,120}$/),
+  app: z.string().refine(isValidAppSlug),
+  tool_slug: z.string().regex(/^[A-Z0-9_]{3,140}$/),
   arguments: z.record(z.string(), z.unknown()),
 });
 
-// 외부 앱 응답 데이터가 너무 크면 잘라서 AI 컨텍스트가 넘치지 않게 보호합니다.
 function sanitizeToolOutput(data: Record<string, unknown>, maxChars = 3500): unknown {
   try {
     const raw = JSON.stringify(data);
@@ -68,16 +68,20 @@ function sanitizeToolOutput(data: Record<string, unknown>, maxChars = 3500): unk
 export const findAppTools: ToolHandler = async (_convex, rawArgs) => {
   const parsed = findArgsSchema.safeParse(rawArgs);
   if (!parsed.success) {
-    throw new ToolInputError("인자가 올바르지 않습니다. 지원하는 app 이름과 선택적 검색어(query)를 확인하세요.");
+    throw new ToolInputError("인자가 올바르지 않습니다. 검색할 앱 이름(app)과 선택적 키워드(query)를 확인하세요.");
   }
-  const { app, query } = parsed.data;
-  const appName = getAppInfo(app)?.name ?? app;
 
   try {
-    const tools = await searchComposioTools(app, query ?? undefined, 12);
+    const toolkit = await resolveComposioToolkit(parsed.data.app);
+    if (!toolkit) {
+      throw new ToolInputError(`'${parsed.data.app}' 앱을 찾을 수 없습니다. search_integrations로 정확한 앱을 먼저 확인하세요.`);
+    }
+    const app = toolkit.slug;
+    const appName = toolkit.name;
+    const tools = await searchComposioTools(app, parsed.data.query ?? undefined, 12);
     return {
       ok: true,
-      summary: `${appName} 도구 ${tools.length}개 검색${query ? ` (${clip(query, 30)})` : ""}`,
+      summary: `${appName} 도구 ${tools.length}개 검색${parsed.data.query ? ` (${clip(parsed.data.query, 30)})` : ""}`,
       data: {
         ok: true,
         app,
@@ -88,6 +92,7 @@ export const findAppTools: ToolHandler = async (_convex, rawArgs) => {
       },
     };
   } catch (err) {
+    if (err instanceof ToolInputError) throw err;
     if (err instanceof ComposioNotConfiguredError) {
       throw new ToolInputError("서버에 Composio가 설정되지 않았습니다.");
     }
@@ -95,7 +100,7 @@ export const findAppTools: ToolHandler = async (_convex, rawArgs) => {
       throw new ToolInputError("Composio API 키 권한이 부족합니다.");
     }
     console.error("find_app_tools 오류:", err);
-    throw new ToolInputError(`${appName} 도구 목록을 불러오지 못했습니다.`);
+    throw new ToolInputError(`'${parsed.data.app}' 도구 목록을 불러오지 못했습니다.`);
   }
 };
 
@@ -107,8 +112,13 @@ export const runAppTool: ToolHandler = async (convex, rawArgs) => {
       "인자가 올바르지 않습니다. app과 tool_slug(또는 확인 단계의 confirm_id)가 올바른지 확인하세요.",
     );
   }
-  const { app, tool_slug, arguments: toolArgs, confirm_id } = parsed.data;
-  const appName = getAppInfo(app)?.name ?? app;
+  const { app: rawApp, tool_slug, arguments: toolArgs, confirm_id } = parsed.data;
+  const toolkit = await resolveComposioToolkit(rawApp);
+  if (!toolkit) {
+    throw new ToolInputError(`'${rawApp}' 앱을 찾을 수 없습니다.`);
+  }
+  const app = toolkit.slug;
+  const appName = toolkit.name;
 
   // ---------- A) 2단계 확인 후 실제 실행 (confirm_id가 전달된 경우) ----------
   if (confirm_id) {
@@ -135,7 +145,6 @@ export const runAppTool: ToolHandler = async (convex, rawArgs) => {
       throw new ToolInputError(`이 confirm_id는 ${payload.app} 앱 작업용입니다. app 인자를 확인하세요.`);
     }
 
-    // 서버가 직접 검사: 초안 생성 이후 사용자가 보낸 가장 최근 메시지가 명시적 긍정("네, 보내줘/실행해줘")인지 확인
     const messages = await convex.query(api.messages.list, {});
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (!lastUser || lastUser.timestamp <= pending.createdAt || !isExplicitConfirmation(lastUser.content)) {
@@ -175,7 +184,6 @@ export const runAppTool: ToolHandler = async (convex, rawArgs) => {
   }
   const safeArgs = toolArgs ?? {};
 
-  // AI 모델이 실수로 전용 도구(gmail_actions / calendar_actions / notion_actions)를 run_app_tool로 감싸서 호출한 경우 자동 연결
   if (tool_slug === "GMAIL_ACTIONS" || (app === "gmail" && typeof safeArgs.operation === "string")) {
     return gmailActions(convex, { operation: "fetch", ...safeArgs });
   }

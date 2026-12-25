@@ -3,7 +3,7 @@ import { handleIntegrationRoute } from "@/lib/server/integrationRoute";
 import { refreshStatus } from "@/lib/server/integrations";
 
 export async function POST(req: Request) {
-  return handleIntegrationRoute(req, async ({ convex, userId, app }) => ({
-    status: await refreshStatus(convex, userId, app),
+  return handleIntegrationRoute(req, async ({ convex, userId, toolkit }) => ({
+    status: await refreshStatus(convex, userId, toolkit),
   }));
 }

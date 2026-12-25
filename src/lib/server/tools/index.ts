@@ -1,7 +1,7 @@
 // 도구 이름 → 실행 함수 연결표(레지스트리)
 import { manageTodos } from "./todos";
 import { manageMemory } from "./memory";
-import { connectIntegration } from "./integration";
+import { connectIntegration, searchIntegrations } from "./integration";
 import { gmailActions } from "./gmail";
 import { calendarActions } from "./calendar";
 import { notionActions } from "./notion";
@@ -22,6 +22,7 @@ const withDefaultAction =
 export const toolHandlers: Record<string, ToolHandler> = {
   manage_todos: manageTodos,
   manage_memory: manageMemory,
+  search_integrations: searchIntegrations,
   connect_integration: connectIntegration,
   gmail_actions: gmailActions,
   calendar_actions: calendarActions,

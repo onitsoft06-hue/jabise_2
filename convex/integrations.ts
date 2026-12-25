@@ -32,6 +32,8 @@ export const serverSync = mutation({
     secret: v.string(),
     userId: v.id("users"),
     appName: v.string(),
+    displayName: v.optional(v.string()),
+    logoUrl: v.optional(v.string()),
     status: v.union(v.literal("disconnected"), v.literal("pending"), v.literal("connected")),
     connectionId: v.optional(v.string()),
     authUrl: v.optional(v.string()),
@@ -42,7 +44,13 @@ export const serverSync = mutation({
     if (!safeEqual(args.secret, expected)) throw new Error("권한이 없습니다.");
 
     // 입력 검증
-    if (!/^[a-z0-9_]{1,50}$/.test(args.appName)) throw new Error("앱 이름이 올바르지 않습니다.");
+    if (!/^[a-z0-9_]{1,60}$/.test(args.appName)) throw new Error("앱 이름이 올바르지 않습니다.");
+    if (args.displayName !== undefined && (args.displayName.length === 0 || args.displayName.length > 100)) {
+      throw new Error("표시 이름 형식이 올바르지 않습니다.");
+    }
+    if (args.logoUrl !== undefined && (!args.logoUrl.startsWith("https://") || args.logoUrl.length > 500)) {
+      throw new Error("로고 주소 형식이 올바르지 않습니다.");
+    }
     if (args.authUrl !== undefined) {
       if (args.status !== "pending") throw new Error("authUrl은 pending 상태에서만 저장할 수 있습니다.");
       if (!args.authUrl.startsWith("https://") || args.authUrl.length > 2000) {
@@ -59,9 +67,11 @@ export const serverSync = mutation({
       .withIndex("by_user_app", (q) => q.eq("userId", args.userId).eq("appName", args.appName))
       .unique();
 
-    // connected/disconnected 에서는 임시 로그인 링크를 항상 지웁니다.
+    // connected/disconnected 에서는 임시 로그인 링크를 항상 지우고, 이름과 로고는 새로 주어진 값 또는 기존 값을 유지합니다.
     const patch = {
       status: args.status,
+      displayName: args.displayName ?? existing?.displayName,
+      logoUrl: args.logoUrl ?? existing?.logoUrl,
       connectionId: args.status === "connected" ? args.connectionId : undefined,
       authUrl: args.status === "pending" ? args.authUrl : undefined,
       updatedAt: Date.now(),

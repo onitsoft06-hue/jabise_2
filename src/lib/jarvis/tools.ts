@@ -1,8 +1,6 @@
-// Jarvis(OpenAI Realtime)에게 알려주는 "도구 설명서"입니다.
+// Jarvis(OpenAI Realtime / Gemini)에게 알려주는 "도구 설명서"입니다.
 // 모델은 이 설명을 보고 "언제, 어떤 인자로" 도구를 호출할지 결정합니다.
 // (이 파일은 서버에서만 사용됩니다. 실제 실행 로직은 src/lib/server/tools/ 에 있습니다.)
-
-import { INTEGRATION_SLUGS } from "../integrations/catalog";
 
 export interface ToolDefinition {
   type: "function";
@@ -67,22 +65,41 @@ const manageMemory: ToolDefinition = {
   },
 };
 
-// 3) 외부 앱 연결 관리 (Composio OAuth)
+// 3-A) 1,000+ 외부 앱 카탈로그 검색 (사용자가 원하는 앱이 연동 가능한지 검색)
+const searchIntegrations: ToolDefinition = {
+  type: "function",
+  name: "search_integrations",
+  description:
+    "Search across 1,000+ supported external apps in Composio (Discord, Figma, Trello, Jira, Asana, Telegram, YouTube, Dropbox, Airtable, Zoom, Stripe, Supabase, etc.) by name or category keyword. " +
+    "Returns matching app slugs, official names, descriptions, and tool counts.",
+  parameters: {
+    type: "object",
+    properties: {
+      query: {
+        type: "string",
+        description: "App name or keyword in Korean or English (e.g. 'discord', '디스코드', 'figma', 'trello', 'chat').",
+      },
+    },
+    required: ["query"],
+  },
+};
+
+// 3-B) 외부 앱 연결 관리 (고정 목록 제한 없이 모든 Composio 앱 동적 연결 지원)
 const connectIntegration: ToolDefinition = {
   type: "function",
   name: "connect_integration",
   description:
-    "Connect, check or disconnect the user's external apps (Gmail, Google Calendar, Notion, Slack, GitHub, ...). " +
-    "Use operation 'connect' when the user asks to connect/link an app: it creates a sign-in button in the Integrations Dock of the screen, " +
-    "so afterwards tell the user to click that button and allow access. Use 'status' to check whether an app is connected, 'disconnect' to remove it.",
+    "Connect, check, or disconnect ANY external app supported by Composio (not limited to the default dock list — works for Discord, Figma, Trello, Jira, Telegram, YouTube, Gmail, Google Calendar, Notion, Slack, GitHub, and 1,000+ more). " +
+    "Use operation 'connect' when the user asks to connect/link an app: it finds the app, fetches its official logo, adds it to the user's Integrations Dock on screen with a sign-in button, and starts OAuth. " +
+    "After calling 'connect', tell the user to click the new '<App> 로그인' button that appeared with its logo in the Integrations Dock.",
   parameters: {
     type: "object",
     properties: {
-      operation: { type: "string", enum: ["connect", "status", "disconnect"] },
+      operation: { type: "string", enum: ["connect", "status", "disconnect", "search"] },
       app: {
         type: "string",
-        enum: INTEGRATION_SLUGS,
-        description: "App id: gmail, googlecalendar (Google Calendar), notion, googledrive, googlesheets, googledocs, slack, github, linear, todoist, outlook.",
+        description:
+          "Any app slug or name in English or Korean (e.g. 'discord', '디스코드', 'figma', 'trello', 'jira', 'gmail', 'googlecalendar', 'notion', 'slack', 'github').",
       },
     },
     required: ["operation", "app"],
@@ -161,28 +178,23 @@ const notionActions: ToolDefinition = {
   },
 };
 
-// 7) 범용 앱 도구 검색 (만능 연동 1단계: Slack, GitHub, Drive, Sheets, Docs, Linear, Todoist, Outlook)
-const EXTENDED_APP_SLUGS = INTEGRATION_SLUGS.filter(
-  (s) => s !== "gmail" && s !== "googlecalendar" && s !== "notion",
-);
-
+// 7) 범용 앱 도구 검색 (만능 연동 1단계: 동적으로 연결된 1,000+ 모든 앱 지원)
 const findAppTools: ToolDefinition = {
   type: "function",
   name: "find_app_tools",
   description:
-    "Search available tools and parameter schemas for extended apps (slack, github, googledrive, googlesheets, googledocs, linear, todoist, outlook). " +
-    "Do NOT use this for gmail, googlecalendar, or notion (use gmail_actions, calendar_actions, notion_actions directly).",
+    "Search available tools and parameter schemas for ANY connected Composio app (e.g. slack, github, discord, figma, trello, jira, googledrive, googlesheets, googledocs, linear, todoist, outlook, etc.). " +
+    "Do NOT use this for basic gmail, googlecalendar, or notion tasks covered by gmail_actions, calendar_actions, notion_actions.",
   parameters: {
     type: "object",
     properties: {
       app: {
         type: "string",
-        enum: INTEGRATION_SLUGS,
-        description: `App slug (${EXTENDED_APP_SLUGS.join(", ")}).`,
+        description: "Target app slug or name (e.g. 'discord', 'figma', 'trello', 'slack', 'github').",
       },
       query: {
         type: "string",
-        description: "Optional keyword filter, e.g. 'send message', 'list repos'.",
+        description: "Optional English keyword filter, e.g. 'send message', 'list repos', 'board'.",
       },
     },
     required: ["app"],
@@ -194,15 +206,14 @@ const runAppTool: ToolDefinition = {
   type: "function",
   name: "run_app_tool",
   description:
-    "Run a tool from find_app_tools on a connected extended app. " +
+    "Run a tool from find_app_tools on ANY connected app. " +
     "Read-only tools run immediately. Mutating tools return a confirm_id first: summarize the action to the user, ask for confirmation, and call run_app_tool with confirm_id only after the user confirms in their next message.",
   parameters: {
     type: "object",
     properties: {
       app: {
         type: "string",
-        enum: INTEGRATION_SLUGS,
-        description: "Target app slug.",
+        description: "Target app slug (e.g. 'discord', 'figma', 'trello', 'slack', 'github').",
       },
       tool_slug: {
         type: "string",
@@ -350,6 +361,7 @@ export function getToolDefinitions(): ToolDefinition[] {
   return [
     manageTodos,
     manageMemory,
+    searchIntegrations,
     connectIntegration,
     gmailActions,
     calendarActions,

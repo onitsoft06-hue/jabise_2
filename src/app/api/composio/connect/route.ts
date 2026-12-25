@@ -1,7 +1,7 @@
-// POST /api/composio/connect  { app }  → OAuth 로그인 링크 발급 (또는 이미 연결됨)
+// POST /api/composio/connect  { app }  → OAuth 로그인 링크 발급 (공식 이름·로고와 함께 Convex 기록)
 import { handleIntegrationRoute } from "@/lib/server/integrationRoute";
 import { connectApp } from "@/lib/server/integrations";
 
 export async function POST(req: Request) {
-  return handleIntegrationRoute(req, ({ convex, userId, app }) => connectApp(convex, userId, app));
+  return handleIntegrationRoute(req, ({ convex, userId, toolkit }) => connectApp(convex, userId, toolkit));
 }

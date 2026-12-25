@@ -37,11 +37,14 @@ export default defineSchema({
     .index("by_user_key", ["userId", "key"]),
 
   // 3) 외부 서비스 연동 상태
-  //    appName: 앱 이름(gmail, notion, slack ...). 허용 목록 검증은 서버(Next)에서 합니다.
+  //    appName: Composio toolkit slug (gmail, notion, discord, figma ...). 서버에서 실제 존재 여부를 검증합니다.
+  //    displayName / logoUrl: 화면의 Integrations Dock 에 동적으로 표시할 공식 앱 이름과 로고 이미지 주소
   //    authUrl: 연결 대기(pending) 중일 때만 저장되는 OAuth 로그인 링크 (연결되면 삭제)
   integrations: defineTable({
     userId: v.id("users"),
     appName: v.string(),
+    displayName: v.optional(v.string()),
+    logoUrl: v.optional(v.string()),
     status: v.union(
       v.literal("disconnected"),
       v.literal("pending"),

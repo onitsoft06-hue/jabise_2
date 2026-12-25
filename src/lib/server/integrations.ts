@@ -1,10 +1,15 @@
-// 연동(통합) 서비스 로직: Composio 조회 결과를 Convex에 반영합니다.
+// 연동(통합) 서비스 로직: Composio 조회 결과(공식 앱 이름 + 공식 앱 로고 포함)를 Convex에 반영합니다.
 // API 라우트와 AI 도구(connect_integration)가 함께 사용합니다.
 import type { ConvexHttpClient } from "convex/browser";
 import { ConvexHttpClient as Client } from "convex/browser";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { findActiveAccount, removeConnections, startConnection } from "./composio";
+import {
+  findActiveAccount,
+  removeConnections,
+  startConnection,
+  type ComposioToolkitInfo,
+} from "./composio";
 
 export type IntegrationStatus = "disconnected" | "pending" | "connected";
 
@@ -18,11 +23,17 @@ export async function getVerifiedUser(convex: ConvexHttpClient): Promise<{ userI
   }
 }
 
-// Convex에 상태 기록 (비밀값이 있어야만 동작하는 서버 전용 함수 호출)
+// Convex에 상태 + 공식 앱 이름 + 로고 URL 기록 (비밀값이 있어야만 동작하는 서버 전용 함수 호출)
 async function syncState(
   userId: Id<"users">,
   app: string,
-  state: { status: IntegrationStatus; connectionId?: string; authUrl?: string },
+  state: {
+    status: IntegrationStatus;
+    displayName?: string;
+    logoUrl?: string;
+    connectionId?: string;
+    authUrl?: string;
+  },
 ): Promise<void> {
   const url = process.env.NEXT_PUBLIC_CONVEX_URL;
   const secret = process.env.INTEGRATION_SYNC_SECRET;
@@ -38,40 +49,72 @@ async function getStoredStatus(convex: ConvexHttpClient, app: string): Promise<I
 }
 
 export type ConnectResult =
-  | { status: "connected" }
-  | { status: "pending"; authUrl: string };
+  | { status: "connected"; slug: string; displayName: string; logoUrl: string }
+  | { status: "pending"; authUrl: string; slug: string; displayName: string; logoUrl: string };
 
-// 연결 시작: 이미 연결돼 있으면 그대로, 아니면 로그인 링크를 만들어 pending 으로 기록
-export async function connectApp(convex: ConvexHttpClient, userId: Id<"users">, app: string): Promise<ConnectResult> {
-  const active = await findActiveAccount(userId, app);
+// 연결 시작: 이미 연결돼 있으면 그대로, 아니면 로그인 링크를 만들어 공식 이름·로고와 함께 pending 으로 기록
+export async function connectApp(
+  convex: ConvexHttpClient,
+  userId: Id<"users">,
+  toolkit: ComposioToolkitInfo,
+): Promise<ConnectResult> {
+  const active = await findActiveAccount(userId, toolkit.slug);
   if (active) {
-    await syncState(userId, app, { status: "connected", connectionId: active.id });
-    return { status: "connected" };
+    await syncState(userId, toolkit.slug, {
+      status: "connected",
+      displayName: toolkit.name,
+      logoUrl: toolkit.logoUrl,
+      connectionId: active.id,
+    });
+    return { status: "connected", slug: toolkit.slug, displayName: toolkit.name, logoUrl: toolkit.logoUrl };
   }
-  const { redirectUrl } = await startConnection(userId, app);
-  await syncState(userId, app, { status: "pending", authUrl: redirectUrl });
-  void convex; // (사용자 토큰은 상태 변경에 쓰지 않음)
-  return { status: "pending", authUrl: redirectUrl };
+  const { redirectUrl } = await startConnection(userId, toolkit.slug);
+  await syncState(userId, toolkit.slug, {
+    status: "pending",
+    displayName: toolkit.name,
+    logoUrl: toolkit.logoUrl,
+    authUrl: redirectUrl,
+  });
+  void convex;
+  return {
+    status: "pending",
+    authUrl: redirectUrl,
+    slug: toolkit.slug,
+    displayName: toolkit.name,
+    logoUrl: toolkit.logoUrl,
+  };
 }
 
 // 상태 새로고침: Composio에서 직접 확인한 결과로만 "connected"를 인정합니다.
-export async function refreshStatus(convex: ConvexHttpClient, userId: Id<"users">, app: string): Promise<IntegrationStatus> {
-  const active = await findActiveAccount(userId, app);
+export async function refreshStatus(
+  convex: ConvexHttpClient,
+  userId: Id<"users">,
+  toolkit: ComposioToolkitInfo,
+): Promise<IntegrationStatus> {
+  const active = await findActiveAccount(userId, toolkit.slug);
   if (active) {
-    await syncState(userId, app, { status: "connected", connectionId: active.id });
+    await syncState(userId, toolkit.slug, {
+      status: "connected",
+      displayName: toolkit.name,
+      logoUrl: toolkit.logoUrl,
+      connectionId: active.id,
+    });
     return "connected";
   }
-  const stored = await getStoredStatus(convex, app);
+  const stored = await getStoredStatus(convex, toolkit.slug);
   if (stored === "connected") {
-    // Composio에서 연결이 사라졌다면(해제/만료) 상태도 해제로 맞춥니다.
-    await syncState(userId, app, { status: "disconnected" });
+    await syncState(userId, toolkit.slug, {
+      status: "disconnected",
+      displayName: toolkit.name,
+      logoUrl: toolkit.logoUrl,
+    });
     return "disconnected";
   }
-  return stored; // pending 이면 사용자가 로그인을 마칠 때까지 유지
+  return stored;
 }
 
 // 연결 해제
-export async function disconnectApp(userId: Id<"users">, app: string): Promise<void> {
-  await removeConnections(userId, app);
-  await syncState(userId, app, { status: "disconnected" });
+export async function disconnectApp(userId: Id<"users">, appSlug: string): Promise<void> {
+  await removeConnections(userId, appSlug);
+  await syncState(userId, appSlug, { status: "disconnected" });
 }

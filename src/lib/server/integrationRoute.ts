@@ -1,13 +1,22 @@
-// /api/composio/* 라우트들이 함께 쓰는 공통 처리: 로그인 확인 → 입력 검증 → 실행 → 오류 변환
+// /api/composio/* 라우트들이 함께 쓰는 공통 처리: 로그인 확인 → Composio 앱 검증 → 실행 → 오류 변환
 import { NextResponse } from "next/server";
 import type { ConvexHttpClient } from "convex/browser";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { getAuthedConvex } from "./convexAuth";
 import { getVerifiedUser } from "./integrations";
-import { ComposioNotConfiguredError, ComposioPermissionError } from "./composio";
-import { isSupportedApp } from "../integrations/catalog";
+import {
+  ComposioNotConfiguredError,
+  ComposioPermissionError,
+  resolveComposioToolkit,
+  type ComposioToolkitInfo,
+} from "./composio";
 
-type Handler = (ctx: { convex: ConvexHttpClient; userId: Id<"users">; app: string }) => Promise<unknown>;
+type Handler = (ctx: {
+  convex: ConvexHttpClient;
+  userId: Id<"users">;
+  app: string;
+  toolkit: ComposioToolkitInfo;
+}) => Promise<unknown>;
 
 export async function handleIntegrationRoute(req: Request, handler: Handler): Promise<NextResponse> {
   // 1) 로그인 확인
@@ -16,20 +25,24 @@ export async function handleIntegrationRoute(req: Request, handler: Handler): Pr
   const user = await getVerifiedUser(convex);
   if (!user) return NextResponse.json({ error: "인증이 만료되었습니다. 다시 로그인해 주세요." }, { status: 401 });
 
-  // 2) 입력 검증: 허용 목록에 있는 앱만
-  let app: unknown;
+  // 2) 입력 검증 및 Composio 실제 앱 조회 (고정 11개 제한 없이 실제 존재하는 모든 Composio 앱 허용)
+  let rawApp: unknown;
   try {
-    app = ((await req.json()) as { app?: unknown }).app;
+    rawApp = ((await req.json()) as { app?: unknown }).app;
   } catch {
     return NextResponse.json({ error: "요청 형식이 올바르지 않습니다." }, { status: 400 });
   }
-  if (!isSupportedApp(app)) {
-    return NextResponse.json({ error: "지원하지 않는 앱입니다." }, { status: 400 });
+  if (typeof rawApp !== "string" || rawApp.trim().length === 0 || rawApp.length > 80) {
+    return NextResponse.json({ error: "앱 이름이 올바르지 않습니다." }, { status: 400 });
   }
 
   // 3) 실행
   try {
-    const result = await handler({ convex, userId: user.userId, app });
+    const toolkit = await resolveComposioToolkit(rawApp);
+    if (!toolkit) {
+      return NextResponse.json({ error: `'${rawApp}' 앱을 찾을 수 없습니다.` }, { status: 400 });
+    }
+    const result = await handler({ convex, userId: user.userId, app: toolkit.slug, toolkit });
     return NextResponse.json(result ?? { ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     if (err instanceof ComposioNotConfiguredError) {
