@@ -1,32 +1,19 @@
 "use client";
-// 로그인 / 회원가입 폼 컴포넌트
-// - 비밀번호가 점(••••)으로만 보여 헷갈리지 않도록 '보기 / 숨기기' 눈 버튼을 제공합니다.
+// 로그인 전용 폼 컴포넌트 (개인 전용 보안 모드: 외부인의 신규 회원가입 비활성화)
+// - 비밀번호가 점(••••)으로만 보여 헷갈리지 않도록 '👁 보기 / 숨기기' 버튼을 제공합니다.
 import { FormEvent, useState } from "react";
-import {
-  useSignInWithUsernamePassword,
-  useSignUpWithUsernamePassword,
-} from "@convex-dev/auth/methods/username-password/react";
+import { useSignInWithUsernamePassword } from "@convex-dev/auth/methods/username-password/react";
 import { api } from "../../convex/_generated/api";
 
 // 서버가 돌려주는 에러 코드를 사용자가 이해할 수 있는 한국어 문구로 바꿉니다.
 export function authErrorToMessage(userError: { error: string } & Record<string, unknown>): string {
   switch (userError.error) {
     case "USER_NOT_FOUND":
-      return "존재하지 않는 아이디입니다. (이메일 형식으로 가입하셨다면 @gmail.com 까지 입력해 보세요)";
+      return "등록되지 않은 아이디입니다.";
     case "INVALID_CREDENTIALS":
-      return "아이디는 존재하지만 비밀번호가 일치하지 않습니다.";
+      return "아이디 또는 비밀번호가 일치하지 않습니다.";
     case "RATE_LIMITED":
       return "시도 횟수가 너무 많습니다. 잠시 후 다시 시도해 주세요.";
-    case "USERNAME_TAKEN":
-      return "이미 사용 중인 아이디입니다.";
-    case "USERNAME_TOO_SHORT":
-      return "아이디가 너무 짧습니다.";
-    case "USERNAME_TOO_LONG":
-      return "아이디가 너무 깁니다.";
-    case "USERNAME_HAS_SURROUNDING_WHITESPACE":
-      return "아이디 앞뒤에 공백이 있습니다.";
-    case "USERNAME_HAS_INVALID_CHARACTERS":
-      return "아이디에 사용할 수 없는 문자가 있습니다.";
     case "PASSWORD_TOO_SHORT":
       return "비밀번호는 10자 이상이어야 합니다.";
     case "PASSWORD_TOO_LONG":
@@ -43,24 +30,18 @@ export function authErrorToMessage(userError: { error: string } & Record<string,
 }
 
 export function AuthForm() {
-  // "signIn"(로그인) 또는 "signUp"(회원가입) 모드 전환
-  const [mode, setMode] = useState<"signIn" | "signUp">("signIn");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   // 비밀번호 글자를 눈으로 직접 볼 수 있게 해주는 토글 상태
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { signIn, pending: signInPending } = useSignInWithUsernamePassword(api.auth);
-  const { signUp, pending: signUpPending } = useSignUpWithUsernamePassword(api.auth);
-  const pending = signInPending || signUpPending;
+  const { signIn, pending } = useSignInWithUsernamePassword(api.auth);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const credentials = { username: username.trim(), password };
-    const result =
-      mode === "signIn" ? await signIn(credentials) : await signUp(credentials);
+    const result = await signIn({ username: username.trim(), password });
     // 성공("complete")하면 세션이 자동 저장되고 화면이 대시보드로 바뀝니다.
     if (result.status !== "complete") {
       setError(authErrorToMessage(result.userError as { error: string }));
@@ -73,9 +54,10 @@ export function AuthForm() {
         <p className="text-center text-xs tracking-[0.35em] text-jarvis-cyan">
           JARVIS CONTROL CENTER
         </p>
-        <h1 className="mt-3 text-center text-2xl font-semibold">
-          {mode === "signIn" ? "로그인" : "회원가입"}
-        </h1>
+        <h1 className="mt-3 text-center text-2xl font-semibold">로그인</h1>
+        <p className="mt-1.5 text-center text-xs text-slate-400">
+          🔒 승인된 소유자 전용 비공개 시스템
+        </p>
 
         <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           <label className="flex flex-col gap-1 text-sm text-slate-300">
@@ -96,9 +78,7 @@ export function AuthForm() {
 
           <label className="flex flex-col gap-1 text-sm text-slate-300">
             <span className="flex items-center justify-between">
-              <span>
-                비밀번호 {mode === "signUp" && <span className="text-xs text-slate-500">(10자 이상)</span>}
-              </span>
+              <span>비밀번호</span>
               <span className="text-xs text-slate-400">
                 {password.length > 0 ? `${password.length}자 입력됨` : ""}
               </span>
@@ -108,7 +88,7 @@ export function AuthForm() {
                 id="password"
                 name="password"
                 type={showPassword ? "text" : "password"}
-                autoComplete={mode === "signIn" ? "current-password" : "new-password"}
+                autoComplete="current-password"
                 required
                 disabled={pending}
                 value={password}
@@ -137,20 +117,9 @@ export function AuthForm() {
             disabled={pending}
             className="rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-500 py-2 font-semibold text-black transition hover:opacity-90 disabled:opacity-50"
           >
-            {pending ? "처리 중..." : mode === "signIn" ? "로그인" : "가입하기"}
+            {pending ? "인증 중..." : "로그인"}
           </button>
         </form>
-
-        <button
-          type="button"
-          onClick={() => {
-            setMode(mode === "signIn" ? "signUp" : "signIn");
-            setError(null);
-          }}
-          className="mt-4 w-full text-center text-sm text-slate-400 underline-offset-4 hover:text-jarvis-cyan hover:underline"
-        >
-          {mode === "signIn" ? "계정이 없으신가요? 회원가입" : "이미 계정이 있나요? 로그인"}
-        </button>
       </div>
     </main>
   );

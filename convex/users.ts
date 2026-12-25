@@ -4,8 +4,7 @@ import { internalMutation, query } from "./_generated/server";
 import { components } from "./_generated/api";
 import { getAuthUserId } from "@convex-dev/auth/server";
 
-// 회원가입이 성공하면 인증 시스템이 자동으로 호출하는 "내부 전용" 함수입니다.
-// (internalMutation: 브라우저에서 직접 호출할 수 없어 안전합니다.)
+// 회원가입 콜백 (2중 안전장치: 서버 환경변수 ALLOW_SIGNUP="true" 가 아니면 DB 레벨에서도 계정 생성을 거부합니다.)
 export const createUserPassword = internalMutation({
   args: {
     method: v.object({
@@ -15,7 +14,9 @@ export const createUserPassword = internalMutation({
   },
   returns: v.id("users"),
   handler: async (ctx) => {
-    // 새 사용자 레코드를 만들고 id를 돌려줍니다.
+    if (process.env.ALLOW_SIGNUP !== "true") {
+      throw new Error("개인 전용 시스템입니다. 신규 회원가입이 차단되어 있습니다.");
+    }
     return await ctx.db.insert("users", { createdAt: Date.now() });
   },
 });
@@ -32,8 +33,6 @@ export const viewer = query({
       components.authUsername.public.getUsername,
       { userId },
     );
-    // createdAt(가입 시각)도 함께 돌려줍니다. (Supabase 사용자 현황에 기록하기 위해)
     return { userId, username, createdAt: user?.createdAt ?? null };
   },
 });
-
