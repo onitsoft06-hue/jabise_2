@@ -82,15 +82,37 @@ export default defineSchema({
     timestamp: v.number(),
   }).index("by_user", ["userId", "timestamp"]),
 
-  // 6) 확인 대기 중인 작업 (예: 메일 발송 초안)
-  //    사용자가 "네, 보내줘"라고 확인해야만 실행됩니다. 내용(payload)은 암호화되어 저장되고 10분 뒤 만료됩니다.
+  // 6) 확인 대기 중인 작업 (예: 메일 발송 초안, 외부 사이트 예매/변경 요청)
+  //    사용자가 "네, 보내줘/진행해줘"라고 확인해야만 실행됩니다. 내용(payload)은 암호화되어 저장되고 10분 뒤 만료됩니다.
   pendingActions: defineTable({
     userId: v.id("users"),
-    kind: v.string(), // 예: "gmail_send"
+    kind: v.string(), // 예: "gmail_send", "universal_run", "custom_api_call"
     summary: v.string(), // 사람이 읽을 수 있는 요약(민감 내용 제외)
     payload: v.string(), // 암호화된 JSON
     createdAt: v.number(),
     expiresAt: v.number(),
     usedAt: v.optional(v.number()),
   }).index("by_user", ["userId", "createdAt"]),
+
+  // 7) 사용자가 직접 등록한 외부 사이트 도메인 & 암호화 API 키 금고
+  //    encryptedApiKey 는 AES-256-GCM(userId AAD 결합)으로 암호화되어 저장되며 브라우저나 AI 프롬프트에 원문이 절대 노출되지 않습니다.
+  customApis: defineTable({
+    userId: v.id("users"),
+    slug: v.string(), // 짧은 식별자 (예: "kobis_movie", "my_ticket_site")
+    name: v.string(), // 표시 이름 (예: "영화진흥위원회 KOBIS", "내 영화 예매 API")
+    baseUrl: v.string(), // 허용 도메인 루트 (예: "https://www.kobis.or.kr") — 이 도메인 밖으로는 키가 절대 전송되지 않음
+    authType: v.union(
+      v.literal("bearer"), // Authorization: Bearer <key>
+      v.literal("header"), // <authHeaderName>: <key> (기본 X-API-Key)
+      v.literal("query"), // URL 쿼리 ?<authHeaderName>=<key> (기본 api_key)
+      v.literal("none"), // 공개 API (키 없음)
+    ),
+    authHeaderName: v.optional(v.string()), // header 이름 또는 query 파라미터 이름
+    encryptedApiKey: v.optional(v.string()), // AES-256-GCM 암호문 ("v1:iv:cipher")
+    keyHint: v.optional(v.string()), // 화면 확인용 마스킹 힌트 (예: "••••9a2f")
+    description: v.optional(v.string()), // AI가 참고할 엔드포인트/사용법 설명
+    updatedAt: v.number(),
+  })
+    .index("by_user", ["userId", "updatedAt"])
+    .index("by_user_slug", ["userId", "slug"]),
 });

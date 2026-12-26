@@ -272,11 +272,11 @@ export async function POST(req: Request) {
       .mutation(api.messages.add, { role: "assistant", content: reply, timestamp: Date.now() })
       .catch((err) => console.error("답변 저장 실패:", err));
 
-    // 만약 open_target 도구가 실행되었다면 열어야 할 URL과 로컬 PC 실행 여부를 응답에 함께 담아 보냅니다.
+    // 만약 open_target 또는 booking_navigator 도구가 실행되었다면 열어야 할 URL과 로컬 PC 실행 여부를 응답에 함께 담아 보냅니다.
     let openUrl: string | null = null;
     let launchedOnPc = false;
     for (const item of executedToolsLog) {
-      if (item.name === "open_target") {
+      if (item.name === "open_target" || item.name === "booking_navigator") {
         try {
           const parsedOut = JSON.parse(item.output) as { url?: string; launched_on_pc?: boolean };
           if (typeof parsedOut.url === "string") openUrl = parsedOut.url;

@@ -10,6 +10,7 @@
 
 import type * as activities from "../activities.js";
 import type * as auth from "../auth.js";
+import type * as customApis from "../customApis.js";
 import type * as integrations from "../integrations.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_crypto from "../lib/crypto.js";
@@ -28,6 +29,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   activities: typeof activities;
   auth: typeof auth;
+  customApis: typeof customApis;
   integrations: typeof integrations;
   "lib/auth": typeof lib_auth;
   "lib/crypto": typeof lib_crypto;

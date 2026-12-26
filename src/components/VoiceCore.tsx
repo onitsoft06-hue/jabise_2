@@ -1,7 +1,7 @@
 "use client";
-// VoiceCore: Control Center 중앙 패널 (채팅 중심 + 음성은 선택)
+// VoiceCore: Control Center 중앙 패널 (채팅 중심 + 원클릭 빠른 명령 바 + 음성은 선택)
 //  - 상태 뱃지(Idle/Listening/Thinking/Speaking/Paused)
-//  - 실시간 대화 기록(Live Conversation Transcript) + 채팅 입력창
+//  - 실시간 대화 기록(Live Conversation Transcript) + 원클릭 빠른 실행 칩 + 채팅 입력창
 //  - 🎙 음성 모드(접이식): 파형 + Activate / Pause·Resume / Stop 버튼
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
@@ -19,6 +19,38 @@ const STATUS_BADGE: Record<JarvisStatus, { label: string; className: string }> =
   speaking: { label: "Speaking", className: "bg-emerald-500/10 text-emerald-300" },
   paused: { label: "Paused", className: "bg-amber-500/10 text-amber-300" },
 };
+
+// 채팅창 바로 위에서 클릭 한 번으로 즉시 실행할 수 있는 생활·업무 빠른 명령 칩
+const QUICK_COMMANDS: Array<{ label: string; prompt: string }> = [
+  {
+    label: "☀️ 오늘 종합 브리핑",
+    prompt: "오늘 내 할 일 목록이랑 충주·서울 실시간 날씨, 최신 주요 뉴스를 한눈에 짧게 브리핑해줘",
+  },
+  {
+    label: "🎬 영화·예매 찾기",
+    prompt: "요즘 극장가 인기 상영 영화 소식 알려주고 영화 예매 페이지 열어줘",
+  },
+  {
+    label: "🌤️ 오늘 날씨",
+    prompt: "오늘과 내일 충주 기온이랑 강수확률 등 날씨 예보 알려줘",
+  },
+  {
+    label: "📰 최신 주요 뉴스",
+    prompt: "지금 가장 중요한 최신 주요 뉴스 핵심만 요약해줘",
+  },
+  {
+    label: "💱 실시간 환율",
+    prompt: "지금 1달러랑 100엔이 원화로 얼마인지 실시간 환율 알려줘",
+  },
+  {
+    label: "✉️ 최근 메일 요약",
+    prompt: "Gmail에서 가장 최근에 온 메일 5개 핵심만 요약해줘",
+  },
+  {
+    label: "📅 오늘 일정",
+    prompt: "Google Calendar에서 오늘과 이번 주 예정된 일정 확인해줘",
+  },
+];
 
 export function VoiceCore() {
   const {
@@ -40,20 +72,19 @@ export function VoiceCore() {
 
   // ---- 채팅 상태 ----
   const [chatInput, setChatInput] = useState("");
-  const [chatBusy, setChatBusy] = useState(false); // Jarvis가 답변을 만드는 중
+  const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
-  const [doneAt, setDoneAt] = useState<number | null>(null); // 마지막 답변이 완료된 시각 ("✓ 답변 완료" 표시용)
+  const [doneTick, setDoneTick] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // "✓ 답변 완료" 표시는 4초 뒤에 자동으로 사라집니다.
   useEffect(() => {
-    if (doneAt === null) return;
-    const timer = setTimeout(() => setDoneAt(null), 4000);
+    if (doneTick === 0) return;
+    const timer = setTimeout(() => setDoneTick(0), 4000);
     return () => clearTimeout(timer);
-  }, [doneAt]);
+  }, [doneTick]);
 
   const connected = status !== "idle" && status !== "connecting";
-  // 채팅으로 답변을 기다리는 중에는 "Thinking" 으로 표시
   const displayStatus: JarvisStatus = chatBusy && status === "idle" ? "thinking" : status;
   const badge = STATUS_BADGE[displayStatus];
 
@@ -63,11 +94,9 @@ export function VoiceCore() {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages?.length, liveAssistant, userSpeaking, chatBusy]);
 
-  // 채팅 전송: 서버(/api/chat)가 Gemini와 대화(도구 실행 포함)하고 결과를 DB에 저장합니다.
-  // 내 메시지와 Jarvis 답변은 Convex 실시간 구독으로 대화창에 자동 표시됩니다.
-  async function handleSend(e: FormEvent) {
-    e.preventDefault();
-    const text = chatInput.trim();
+  // 공통 채팅 전송 함수 (직접 입력 전송과 원클릭 빠른 명령 칩에서 공통 사용)
+  async function submitChatMessage(rawText: string, restoreOnError = true) {
+    const text = rawText.trim();
     if (!text || chatBusy) return;
     if (!token) {
       setChatError("로그인이 필요합니다.");
@@ -75,8 +104,9 @@ export function VoiceCore() {
     }
     setChatBusy(true);
     setChatError(null);
-    setDoneAt(null);
-    setChatInput("");
+    setDoneTick(0);
+    if (restoreOnError) setChatInput("");
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -95,26 +125,29 @@ export function VoiceCore() {
         openUrl?: string | null;
         launchedOnPc?: boolean;
       } | null;
-      // 서버가 PC에서 직접 브라우저를 띄우지 못한 환경이라면 브라우저 새 탭으로 열어줍니다.
+      // 클라우드(Vercel) 등 서버가 PC에서 직접 브라우저를 띄우지 않은 환경에서는 브라우저 새 탭으로 즉시 열어줍니다.
       if (body?.openUrl && !body.launchedOnPc) {
         window.open(body.openUrl, "_blank", "noopener,noreferrer");
       }
-      setDoneAt(Date.now()); // 답변 완료 표시
+      setDoneTick((n) => n + 1);
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "전송에 실패했습니다.");
-      setChatInput(text); // 실패하면 입력한 글을 되돌려 다시 보낼 수 있게 합니다.
+      if (restoreOnError) setChatInput(text);
     } finally {
       setChatBusy(false);
-      // 입력창이 다시 활성화된 뒤 포커스를 돌려줘서 바로 다음 질문을 입력할 수 있게 합니다.
       setTimeout(() => inputRef.current?.focus(), 0);
     }
+  }
+
+  async function handleSend(e: FormEvent) {
+    e.preventDefault();
+    await submitChatMessage(chatInput, true);
   }
 
   async function handleClear() {
     if (!window.confirm("대화 기록을 모두 삭제할까요? 되돌릴 수 없습니다.")) return;
     setClearing(true);
     try {
-      // 한 번에 최대 500개씩 지우므로, 남았으면 반복합니다.
       let hasMore = true;
       while (hasMore) {
         const result = await clearMessages({});
@@ -155,10 +188,10 @@ export function VoiceCore() {
         <div className="flex max-h-[26rem] min-h-56 flex-1 flex-col gap-2 overflow-y-auto rounded-xl bg-black/20 p-3">
           {messages === undefined && <p className="text-sm text-slate-500">불러오는 중...</p>}
           {messages?.length === 0 && !liveAssistant && !userSpeaking && !chatBusy && (
-            <p className="m-auto text-center text-sm text-slate-500">
-              아래 입력창에 메시지를 보내 대화를 시작해 보세요.
+            <p className="m-auto text-center text-sm leading-relaxed text-slate-500">
+              아래 빠른 실행 버튼을 누르거나 메시지를 보내 대화를 시작해 보세요.
               <br />
-              예: “내 이름은 민수야, 기억해줘” / “내일까지 우유 사기 추가해줘”
+              예: “내일 충주 날씨 알려줘” / “CGV 영화 예매 열어줘” / “등록한 내 사이트 API로 조회해줘”
             </p>
           )}
 
@@ -166,10 +199,8 @@ export function VoiceCore() {
             <Bubble key={m._id} role={m.role} text={m.content} time={m.timestamp} />
           ))}
 
-          {/* 아직 저장되기 전의 실시간 자막(음성 모드) */}
           {userSpeaking && <Bubble role="user" text="…" live />}
           {liveAssistant && <Bubble role="assistant" text={liveAssistant} live />}
-          {/* 채팅 답변을 기다리는 중 */}
           {chatBusy && <Bubble role="assistant" text="Jarvis가 생각 중이에요…" live />}
           <div ref={endRef} />
         </div>
@@ -183,12 +214,27 @@ export function VoiceCore() {
             답변 생성 중…
           </span>
         )}
-        {!chatBusy && doneAt !== null && (
+        {!chatBusy && doneTick > 0 && (
           <span className="flex items-center gap-2 text-emerald-300">
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500/20 text-[10px]">✓</span>
             답변 완료
           </span>
         )}
+      </div>
+
+      {/* 원클릭 빠른 명령 칩 바 */}
+      <div className="flex flex-wrap gap-1.5" aria-label="빠른 명령">
+        {QUICK_COMMANDS.map((cmd) => (
+          <button
+            key={cmd.label}
+            type="button"
+            disabled={chatBusy || !token}
+            onClick={() => void submitChatMessage(cmd.prompt, false)}
+            className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-jarvis-cyan/50 hover:bg-jarvis-cyan/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {cmd.label}
+          </button>
+        ))}
       </div>
 
       {/* 채팅 입력창 */}
@@ -197,7 +243,7 @@ export function VoiceCore() {
           ref={inputRef}
           value={chatInput}
           onChange={(e) => setChatInput(e.target.value)}
-          placeholder="Jarvis에게 메시지를 입력하세요"
+          placeholder="Jarvis에게 메시지를 입력하세요 (날씨·뉴스·영화 예매·내 API·메일·파일…)"
           maxLength={2000}
           disabled={chatBusy}
           autoComplete="off"

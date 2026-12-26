@@ -6,10 +6,13 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
   findActiveAccount,
+  listAllActiveAccounts,
   removeConnections,
+  resolveComposioToolkit,
   startConnection,
   type ComposioToolkitInfo,
 } from "./composio";
+import { buildDefaultLogoUrl, getAppInfo } from "../integrations/catalog";
 
 export type IntegrationStatus = "disconnected" | "pending" | "connected";
 
@@ -117,4 +120,48 @@ export async function refreshStatus(
 export async function disconnectApp(userId: Id<"users">, appSlug: string): Promise<void> {
   await removeConnections(userId, appSlug);
   await syncState(userId, appSlug, { status: "disconnected" });
+}
+
+// Composio에 활성(ACTIVE)으로 연결된 모든 앱을 한 번에 조회해 Convex DB와 일괄 동기화합니다.
+export async function syncAllActiveIntegrations(
+  convex: ConvexHttpClient,
+  userId: Id<"users">,
+): Promise<{ connectedSlugs: string[] }> {
+  const [activeAccounts, storedRows] = await Promise.all([
+    listAllActiveAccounts(userId),
+    convex.query(api.integrations.list, {}),
+  ]);
+
+  const activeSlugs = new Set(activeAccounts.map((a) => a.slug));
+
+  // 1) 현재 ACTIVE 인 모든 연결을 공식 이름·로고와 함께 connected 로 저장
+  await Promise.all(
+    activeAccounts.map(async (acc) => {
+      const preset = getAppInfo(acc.slug);
+      const resolved = preset ? null : await resolveComposioToolkit(acc.slug).catch(() => null);
+      const displayName = preset?.name ?? resolved?.name ?? acc.slug;
+      const logoUrl = preset?.logoUrl ?? resolved?.logoUrl ?? buildDefaultLogoUrl(acc.slug);
+      await syncState(userId, acc.slug, {
+        status: "connected",
+        displayName,
+        logoUrl,
+        connectionId: acc.id,
+      });
+    }),
+  );
+
+  // 2) DB에는 connected 로 남아 있지만 실제 Composio 에서는 해제된 항목 정리
+  await Promise.all(
+    storedRows
+      .filter((r) => r.status === "connected" && !activeSlugs.has(r.appName))
+      .map((r) =>
+        syncState(userId, r.appName, {
+          status: "disconnected",
+          displayName: r.displayName,
+          logoUrl: r.logoUrl,
+        }),
+      ),
+  );
+
+  return { connectedSlugs: Array.from(activeSlugs) };
 }

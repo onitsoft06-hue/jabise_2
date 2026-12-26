@@ -303,6 +303,41 @@ export async function findActiveAccount(convexUserId: string, app: string): Prom
   }
 }
 
+// 이 사용자가 Composio에 활성(ACTIVE) 상태로 연결해 둔 모든 앱 목록을 한 번에 조회합니다. (일괄 동기화용)
+export async function listAllActiveAccounts(
+  convexUserId: string,
+): Promise<Array<{ id: string; slug: string }>> {
+  try {
+    const composio = getClient();
+    const result = await composio.connectedAccounts.list({
+      userIds: [composioUserId(convexUserId)],
+      statuses: ["ACTIVE"],
+    });
+    const seen = new Set<string>();
+    const activeList: Array<{ id: string; slug: string }> = [];
+    for (const raw of (result.items ?? []) as unknown as Array<Record<string, unknown>>) {
+      const id = typeof raw.id === "string" ? raw.id : "";
+      const toolkitObj = (raw.toolkit ?? {}) as Record<string, unknown>;
+      const slugCandidate =
+        typeof toolkitObj.slug === "string"
+          ? toolkitObj.slug
+          : typeof raw.toolkitSlug === "string"
+            ? raw.toolkitSlug
+            : typeof raw.appName === "string"
+              ? raw.appName
+              : "";
+      const slug = slugCandidate.toLowerCase().trim();
+      if (id && /^[a-z0-9_]{2,60}$/.test(slug) && !seen.has(slug)) {
+        seen.add(slug);
+        activeList.push({ id, slug });
+      }
+    }
+    return activeList;
+  } catch (err) {
+    return wrapError(err);
+  }
+}
+
 // 연결 해제: 이 사용자의 해당 앱 연결을 Composio에서 삭제
 export async function removeConnections(convexUserId: string, app: string): Promise<number> {
   try {

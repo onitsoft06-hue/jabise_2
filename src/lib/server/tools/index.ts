@@ -8,6 +8,8 @@ import { notionActions } from "./notion";
 import { findAppTools, runAppTool } from "./universal";
 import { openTarget } from "./launcher";
 import { filesystemMcp } from "./localFiles";
+import { callCustomApi, listCustomApis } from "./customApi";
+import { bookingNavigator, currencyExchange, weatherForecast, webResearch } from "./convenience";
 import type { ToolHandler } from "./types";
 
 // AI가 통합 도구 이름(filesystem_mcp)으로 부르든, 개별 공식 Filesystem MCP 도구 이름(create_directory, write_file 등)으로 부르든 모두 동작하도록 연결합니다.
@@ -29,6 +31,12 @@ export const toolHandlers: Record<string, ToolHandler> = {
   notion_actions: notionActions,
   find_app_tools: findAppTools,
   run_app_tool: runAppTool,
+  list_custom_apis: listCustomApis,
+  call_custom_api: callCustomApi,
+  weather_forecast: weatherForecast,
+  web_research: webResearch,
+  currency_exchange: currencyExchange,
+  booking_navigator: bookingNavigator,
   open_target: openTarget,
   filesystem_mcp: filesystemMcp,
   local_files: filesystemMcp,
